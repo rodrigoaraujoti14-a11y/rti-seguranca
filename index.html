@@ -36,7 +36,7 @@ body.printing-budget #budgetCard,body.printing-budget .item-row,body.printing-bu
 @media(max-width:760px){.actions{grid-template-columns:1fr 1fr}.actions .btn{min-height:64px}.module-head{align-items:flex-start;flex-direction:column}.home-stats{grid-template-columns:1fr 1fr}}
 
 </style>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
@@ -92,7 +92,7 @@ body.printing-budget #budgetCard,body.printing-budget .item-row,body.printing-bu
 <div id="clientModal" class="modal"><div class="card"><div class="section-title" style="margin-top:0"><h2>Novo cliente</h2><button class="btn ghost" onclick="closeClients()">✕</button></div><div class="form-grid"><div class="field"><label>Nome *</label><input id="cName"></div><div class="field"><label>Empresa</label><input id="cCompany"></div><div class="field"><label>Telefone</label><input id="cPhone"></div><div class="field"><label>E-mail</label><input id="cEmail"></div><div class="field wide"><label>Endereço</label><input id="cAddress"></div><div class="field wide"><label>Observações</label><textarea id="cNotes"></textarea></div></div><button class="btn green" style="width:100%;margin-top:14px" onclick="saveClient()">💾 Salvar cliente</button></div></div>
 <div id="catalogModal" class="modal"><div class="card"><div class="section-title" style="margin-top:0"><h2 id="catalogModalTitle">Cadastrar produto/serviço</h2><button class="btn ghost" onclick="closeCatalog()">✕</button></div><div class="form-grid"><div class="field"><label>Nome *</label><input id="pName" placeholder="Ex.: Câmera IP 4MP"></div><div class="field"><label>Tipo *</label><select id="pType"><option value="Produto">Produto</option><option value="Serviço">Serviço</option></select></div><div class="field"><label>Categoria</label><input id="pCategory" placeholder="Ex.: CFTV, Alarme, Instalação"></div><div class="field"><label>Unidade</label><select id="pUnit"><option>un</option><option>serviço</option><option>hora</option><option>metro</option><option>kit</option></select></div><div class="field"><label>Valor de venda (R$) *</label><input id="pPrice" type="number" min="0" step="0.01" placeholder="0,00"></div><div class="field"><label>Código / referência</label><input id="pCode" placeholder="Opcional"></div><div class="field wide"><label>Descrição</label><textarea id="pDescription" placeholder="Detalhes do produto ou serviço"></textarea></div></div><button class="btn green" style="width:100%;margin-top:14px" onclick="saveCatalog()">💾 Salvar</button></div></div>
 
-<div id="syncModal" class="modal"><div class="card" style="width:min(520px,100%)"><div class="section-title" style="margin-top:0"><h2>☁️ Sincronização Supabase</h2><button class="btn ghost" onclick="closeSyncModal()">✕</button></div><p style="color:var(--muted);line-height:1.5">Entre com o e-mail autorizado para manter clientes, produtos e orçamentos salvos na nuvem e disponíveis em outros aparelhos.</p><div class="field"><label>E-mail autorizado</label><input id="syncEmail" value="rodrigo-araujo14@hotmail.com" readonly></div><div id="syncStatus" style="color:var(--muted);margin:12px 0">Aguardando login.</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn green" onclick="sendMagicLink()">✉️ Enviar link de acesso</button><button class="btn primary" onclick="syncNow()">☁️ Sincronizar agora</button></div><button id="logoutBtn" class="btn ghost" style="width:100%;margin-top:8px;display:none" onclick="logoutCloud()">Sair da nuvem</button></div></div>
+<div id="syncModal" class="modal"><div class="card" style="width:min(520px,100%)"><div class="section-title" style="margin-top:0"><h2>☁️ Sincronização Neon — teste</h2><button class="btn ghost" onclick="closeSyncModal()">✕</button></div><p style="color:var(--muted);line-height:1.5">Entre com o e-mail autorizado para manter clientes, produtos e orçamentos salvos na nuvem e disponíveis em outros aparelhos.</p><div class="field"><label>E-mail autorizado</label><input id="syncEmail" value="rodrigo-araujo14@hotmail.com" readonly></div><div id="syncStatus" style="color:var(--muted);margin:12px 0">Aguardando login.</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn green" onclick="sendMagicLink()">✉️ Enviar link de acesso</button><button class="btn primary" onclick="syncNow()">☁️ Sincronizar agora</button></div><button id="logoutBtn" class="btn ghost" style="width:100%;margin-top:8px;display:none" onclick="logoutCloud()">Sair da nuvem</button></div></div>
 <script>
 const money=n=>(Number(n)||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 
@@ -103,7 +103,7 @@ const cloud=null; // Preview Neon: integração financeira antiga desativada.
 const previewStorage=new Map();const testStorage={getItem:k=>previewStorage.get(k)??null,setItem:(k,v)=>previewStorage.set(k,String(v)),removeItem:k=>previewStorage.delete(k)};
 let cloudUser=null,cloudReady=false,cloudSaving=false,cloudTimer=null,applyingCloud=false;
 let passwordRecoveryMode=/(?:[?#&])type=recovery(?:&|$)/.test(location.href);
-function setSyncUI(text,ok=false){let p=document.getElementById('syncPill'),st=document.getElementById('syncStatus');if(p){p.textContent=text;p.style.color=ok?'#bfffb9':'#b9e0ff'}if(st)st.textContent=text;let lo=document.getElementById('logoutBtn');if(lo)lo.style.display=cloudUser?'block':'none'}
+function setSyncUI(text,ok=false){let p=document.getElementById('syncPill'),st=document.getElementById('syncStatus');if(p){p.textContent=text;p.style.color=ok?'#bfffb9':'#b9e0ff'}if(st)st.textContent=text;const previewStatus=document.getElementById('neonPreviewStatus');if(previewStatus){previewStatus.textContent=text;previewStatus.style.color=ok?'#bfffb9':'#fff'}let lo=document.getElementById('logoutBtn');if(lo)lo.style.display=cloudUser?'block':'none'}
 function openSyncModal(){document.getElementById('syncModal').style.display='flex'}
 function closeSyncModal(){document.getElementById('syncModal').style.display='none'}
 
@@ -183,7 +183,7 @@ let neonRevision=null,neonDirty=false,neonActive=false,neonPending=null;
 function queueCloudSync(){if(!neonActive||applyingCloud)return;neonDirty=true;setSyncUI('Neon — alterações pendentes');clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>saveCloudState(false),650)}
 async function saveCloudState(showToast=true){
  if(!neonActive)return false;
- if(neonPending){await neonPending;if(!neonDirty)return true;return saveCloudState(showToast)}
+ if(neonPending){const ok=await neonPending;if(!ok)return false;if(!neonDirty)return true;return saveCloudState(showToast)}
  if(!neonDirty)return true;
  neonDirty=false;
  setSyncUI('Neon — salvando…');
@@ -201,8 +201,7 @@ if(!/^[a-f0-9]{64}$/.test(revision||''))throw Error('Versão de teste incompatí
 neonRevision=revision;neonDirty=false;neonActive=true;cloudReady=false;cloudUser=null;
 budgets=structuredClone(state.budgets);clients=structuredClone(state.clients);catalog=structuredClone(state.catalog);entries=structuredClone(state.entries);financeCancellations=structuredClone(state.financeCancellations||[]);
 document.body.classList.add('authenticated');render();setSyncUI('Neon — cópia de teste',true);
-const banner=document.createElement('div');banner.style.cssText='position:fixed;bottom:0;left:0;right:0;z-index:2147483647;background:#102030;color:white;padding:10px;display:flex;justify-content:space-between;align-items:center';banner.textContent='Neon: alterações salvas somente na cópia de teste.';
-const b=document.createElement('button');b.textContent='Sair';b.onclick=logoutCloud;banner.append(b);document.body.append(banner);
+const banner=document.createElement('div');banner.style.cssText='position:fixed;bottom:0;left:0;right:0;z-index:2147483647;background:#102030;color:white;padding:10px;display:flex;justify-content:space-between;align-items:center';banner.setAttribute('role','status');banner.style.flexWrap='wrap';const info=document.createElement('span');info.textContent='Cópia de teste — sem integração financeira';const status=document.createElement('strong');status.id='neonPreviewStatus';status.textContent='Neon — dados carregados';status.style.color='#bfffb9';banner.append(info,status);document.body.append(banner);document.body.style.paddingBottom='100px';
 }
 
 function loginMsg(t){document.getElementById('loginMessage').textContent=t}
