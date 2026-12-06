@@ -203,34 +203,15 @@ async function applySession(session){
   if((user.email||'').toLowerCase()!==ALLOWED_EMAIL){await cloud.auth.signOut();cloudUser=null;cloudReady=false;document.body.classList.remove('authenticated');setSyncUI('⛔ E-mail não autorizado');return}
   cloudUser=user;if(passwordRecoveryMode){showPasswordSetup();return}document.body.classList.add('authenticated');setSyncUI('☁️ Login confirmado',true);await loadCloudState();closeSyncModal();
 }
-async function initCloud(){
-  cloud.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY'){passwordRecoveryMode=true;setTimeout(showPasswordSetup,0);return}if(event==='SIGNED_IN'&&session?.user?.id!==cloudUser?.id)setTimeout(()=>applySession(session),0);if(event==='SIGNED_OUT'){cloudUser=null;cloudReady=false;document.body.classList.remove('authenticated');setSyncUI('☁️ Conectar à nuvem')}});
-  const {data}=await cloud.auth.getSession();await applySession(data.session);
-  if(passwordRecoveryMode)showPasswordSetup();
-}
-async function sendMagicLink(){
-  let st=document.getElementById('syncStatus');st.textContent='Enviando link para seu e-mail…';
-  const {error}=await cloud.auth.signInWithOtp({email:ALLOWED_EMAIL,options:{emailRedirectTo:location.origin,shouldCreateUser:true}});
-  if(error){console.error(error);st.textContent='Erro ao enviar o link: '+error.message;return}
-  st.textContent='Link enviado. Abra o e-mail e clique no link para entrar.';
-}
-async function syncNow(){if(!cloudUser){openSyncModal();document.getElementById('syncStatus').textContent='Primeiro clique em “Enviar link de acesso” e entre pelo e-mail.';return}await saveCloudState(true)}
+async function neonRequest(action,body){const response=await fetch('/api/neon-session'+(action?'?action='+action:''),{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});const result=await response.json();if(!response.ok)throw Error(result.error||'Falha de conexão');return result}
+async function initCloud(){try{const result=await neonRequest();showNeonPreview(result.state)}catch(e){loginMsg('Entre com a senha de teste do Neon.')}}
+function showNeonPreview(state){const gate=document.getElementById('loginGate');const panel=document.createElement('div');panel.style.cssText='position:fixed;inset:0;z-index:2147483647;background:#102030;color:white;padding:24px;overflow:auto;font:16px system-ui';const title=document.createElement('h2');title.textContent='RTI Segurança — Neon (somente leitura)';panel.append(title);for(const [label,key] of [['Clientes','clients'],['Orçamentos','budgets'],['Produtos','catalog'],['Recebimentos','entries']]){const p=document.createElement('p');p.textContent=label+': '+(Array.isArray(state?.[key])?state[key].length:0);panel.append(p)}const b=document.createElement('button');b.textContent='Sair';b.onclick=async()=>{try{await neonRequest('logout',{});panel.remove();loginMsg('Sessão encerrada.')}catch(e){alert('Não foi possível encerrar a sessão.')}};panel.append(b);document.body.append(panel)}
 function loginMsg(t){document.getElementById('loginMessage').textContent=t}
-async function loginWithPassword(){let p=document.getElementById('loginPassword').value;if(!p){loginMsg('Digite sua senha.');return}loginMsg('Verificando…');const {error}=await cloud.auth.signInWithPassword({email:ALLOWED_EMAIL,password:p});loginMsg(error?'Senha incorreta ou ainda não cadastrada. Use Criar ou recuperar senha.':'Conectado.')}
-async function requestPasswordReset(){
- loginMsg('Verificando conexão com o Supabase…');
- try{
-  const {error}=await cloud.auth.resetPasswordForEmail(ALLOWED_EMAIL,{redirectTo:location.origin+location.pathname});
-  if(error){loginMsg('Não foi possível enviar o e-mail: '+error.message);return}
-  loginMsg('Confira seu e-mail para definir a senha. Veja também o spam.');
- }catch(e){
-  console.error('Falha de conexão com autenticação:',e);
-  loginMsg('Falha de conexão com o Supabase. Verifique a internet e se o projeto Supabase está ativo. Se persistir, abra F12 > Console para diagnosticar.');
- }
-}
-function showPasswordSetup(){passwordRecoveryMode=true;document.body.classList.remove('authenticated');document.querySelector('#loginGate h2').textContent='🔐 Definir senha';document.getElementById('loginPassword').value='';const b=document.getElementById('loginButton');b.textContent='Salvar senha';b.onclick=saveNewPassword;loginMsg('Crie uma senha com pelo menos 6 caracteres.')}
-async function saveNewPassword(){const p=document.getElementById('loginPassword').value;if(p.length<6){loginMsg('Use pelo menos 6 caracteres.');return}const {error}=await cloud.auth.updateUser({password:p});if(error){loginMsg('Erro: '+error.message);return}const b=document.getElementById('loginButton');b.textContent='Entrar';b.onclick=loginWithPassword;document.querySelector('#loginGate h2').textContent='🔐 RTI Segurança';document.getElementById('loginPassword').value='';passwordRecoveryMode=false;history.replaceState(null,'',location.pathname);const {data}=await cloud.auth.getSession();await applySession(data.session)}
-async function logoutCloud(){await cloud.auth.signOut();cloudUser=null;cloudReady=false;document.body.classList.remove('authenticated');setSyncUI('☁️ Conectar à nuvem');closeSyncModal()}
+async function loginWithPassword(){const p=document.getElementById('loginPassword');try{loginMsg('Verificando Neon…');await neonRequest('login',{password:p.value});p.value='';const result=await neonRequest();showNeonPreview(result.state)}catch(e){loginMsg(e.message)}}
+async function requestPasswordReset(){loginMsg('A senha de teste é configurada na Vercel.')}
+async function sendMagicLink(){loginMsg('Acesso de teste por senha.')}
+async function syncNow(){loginMsg('Teste somente leitura.')}
+async function logoutCloud(){await neonRequest('logout',{});location.reload()}
 
 let budgets=JSON.parse(localStorage.getItem('rti_budgets')||'[]');let clients=JSON.parse(localStorage.getItem('rti_clients')||'[]');let editing=null;let catalog=JSON.parse(localStorage.getItem('rti_catalog')||'[]');let editingCatalog=null;let entries=JSON.parse(localStorage.getItem('rti_entries')||'[]');
 const CLIENTES_PADRAO=["ADAPT Consultoria", "Ademario Bitencourt", "Arena nascimento", "Bar de mole", "Bio Analise", "Cliente.Final", "Colegio Millenium Ribeiro Almeida Empreendimentos Educacionais LTDA", "Colégio lápis de cor", "Dona rasteiras", "Dori cicles", "Dudu auto center", "Escola menino Jesus de Praga", "Farmacia Kelly", "Farmacia morais", "Froggems", "Helder Motos Comercio E Servicos Eireli", "Iago advocacia", "Igreja evangélica assembleia De Deus", "Jp montagens", "Lucas material de construção", "Mazza Engenharia", "Medclin", "Mercado municipal", "Milena", "Millenium Fitness", "Mão de obra serviço", "Outros clientes", "Paula Jamile", "Pedreiras Lage", "Pirata do coentro", "Pizzaria cantina do Pedro", "Realce industria de produtos plásticos Ltda", "Sacolão", "Vitor feira", "Wiliam"];
