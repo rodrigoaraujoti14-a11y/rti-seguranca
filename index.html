@@ -180,6 +180,8 @@ function mergeState(remote){
 }
 function queueCloudSync(){if(!cloudReady||!cloudUser||applyingCloud)return;clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>saveCloudState(false),650)}
 async function saveCloudState(showToast=true){
+  return false;
+
   if(!cloudUser||cloudSaving)return false;
   cloudSaving=true;setSyncUI('☁️ Salvando na nuvem…');
   const {error}=await cloud.from('app_state').upsert({user_id:cloudUser.id,state:cloudSnapshot(),updated_at:new Date().toISOString()},{onConflict:'user_id'});
@@ -205,7 +207,15 @@ async function applySession(session){
 }
 async function neonRequest(action,body){const response=await fetch('/api/neon-session'+(action?'?action='+action:''),{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});const result=await response.json();if(!response.ok)throw Error(result.error||'Falha de conexão');return result}
 async function initCloud(){try{const result=await neonRequest();showNeonPreview(result.state)}catch(e){loginMsg('Entre com a senha de teste do Neon.')}}
-function showNeonPreview(state){const gate=document.getElementById('loginGate');const panel=document.createElement('div');panel.style.cssText='position:fixed;inset:0;z-index:2147483647;background:#102030;color:white;padding:24px;overflow:auto;font:16px system-ui';const title=document.createElement('h2');title.textContent='RTI Segurança — Neon (somente leitura)';panel.append(title);for(const [label,key] of [['Clientes','clients'],['Orçamentos','budgets'],['Produtos','catalog'],['Recebimentos','entries']]){const p=document.createElement('p');p.textContent=label+': '+(Array.isArray(state?.[key])?state[key].length:0);panel.append(p)}const b=document.createElement('button');b.textContent='Sair';b.onclick=async()=>{try{await neonRequest('logout',{});panel.remove();loginMsg('Sessão encerrada.')}catch(e){alert('Não foi possível encerrar a sessão.')}};panel.append(b);document.body.append(panel)}
+function showNeonPreview(state){
+if(!state||!['budgets','clients','catalog','entries'].every(k=>Array.isArray(state[k])))throw Error('Backup inválido');
+cloudReady=false;cloudUser=null;
+budgets=structuredClone(state.budgets);clients=structuredClone(state.clients);catalog=structuredClone(state.catalog);entries=structuredClone(state.entries);financeCancellations=structuredClone(state.financeCancellations||[]);
+document.body.classList.add('authenticated');render();setSyncUI('Neon — visualização de teste');
+const banner=document.createElement('div');banner.style.cssText='position:fixed;bottom:0;left:0;right:0;z-index:2147483647;background:#102030;color:white;padding:10px;display:flex;justify-content:space-between;align-items:center';banner.textContent='Neon: teste de visualização. Alterações não são sincronizadas.';
+const b=document.createElement('button');b.textContent='Sair';b.onclick=logoutCloud;banner.append(b);document.body.append(banner);
+}
+
 function loginMsg(t){document.getElementById('loginMessage').textContent=t}
 async function loginWithPassword(){const p=document.getElementById('loginPassword');try{loginMsg('Verificando Neon…');await neonRequest('login',{password:p.value});p.value='';const result=await neonRequest();showNeonPreview(result.state)}catch(e){loginMsg(e.message)}}
 async function requestPasswordReset(){loginMsg('A senha de teste é configurada na Vercel.')}
