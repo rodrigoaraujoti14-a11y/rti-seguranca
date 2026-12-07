@@ -68,6 +68,8 @@ async function saveTest(req,res){
  const db=newDb();
  try{await db.connect();await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(718204,2)');
  const prior=await current(db);
+ const equalJson=(x,y)=>JSON.stringify(x,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)===JSON.stringify(y,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+ if(!equalJson(s.entries,prior.entries)||!equalJson(s.financeCancellations,prior.financeCancellations)||!equalJson(s.budgets.filter(b=>b.status==='aprovado'),prior.budgets.filter(b=>b.status==='aprovado'))){await db.query('ROLLBACK');return res.status(409).json({error:'Recebimentos e orçamentos aprovados bloqueados até liberar a integração financeira'});}
  if(revision(prior)!==rev){await db.query('ROLLBACK');return res.status(409).json({error:'Outra sessão alterou os dados. Recarregue antes de editar novamente.'});}
  const saved=await db.query('UPDATE public.rti_live_state SET state=$1::jsonb WHERE id=1 RETURNING state',[JSON.stringify(s)]);
  await db.query('COMMIT');return res.status(200).json({ok:true,revision:revision(saved.rows[0].state)});
