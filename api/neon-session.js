@@ -8,7 +8,7 @@ const tokenHash=s=>hash(s).toString('hex');
 module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  const production=process.env.VERCEL_ENV==='production';
- const stage=process.env.VERCEL_ENV==='preview'&&process.env.VERCEL_GIT_COMMIT_REF==='neon-producao-candidata';
+ const stage=process.env.VERCEL_ENV==='preview'&&['neon-producao-candidata','neon-financeiro-fila'].includes(process.env.VERCEL_GIT_COMMIT_REF);
  const password=process.env.RTI_LOGIN_PASSWORD;
  if((!production&&!stage)||process.env.RTI_LIVE_ENABLED!=='true'||!password||password.length<16||!process.env.DATABASE_URL)return res.status(503).json({error:'Versão definitiva ainda não liberada'});
  if(production&&!['seguranca.rtisistemas360.com.br','rti-seguranca.vercel.app'].includes(req.headers.host))return res.status(403).json({error:'Domínio não autorizado'});
@@ -42,6 +42,7 @@ module.exports=async(req,res)=>{
  return res.status(200).json({ok:true});
  }
  if(req.method==='GET')return await readTest(req,res,production);
+ if(req.method==='POST'&&action==='finance-write-check'&&production)return await financeWriteCheck(res);
  if(req.method==='POST'&&action==='finance-flush'&&production&&financeEnabled())return await flushOutbox(res);
  if(req.method==='POST'&&action==='save'){
  if(!production)return res.status(403).json({error:'Validação somente leitura'});
@@ -139,4 +140,17 @@ async function flushOutbox(res){
  return res.status(200).json({ok:true,pending:remaining.rows[0].total,sent:pending.rowCount});
  }catch(e){await db.query('ROLLBACK').catch(()=>{});return res.status(503).json({error:'Financeiro não confirmou. Lançamentos mantidos na fila para nova tentativa.'});}
  finally{await db.end().catch(()=>{});}
+}
+
+async function financeWriteCheck(res){
+ const secret=process.env.RTI_FINANCE_INTEGRATION_SECRET;
+ if(!secret||secret.length<32)return res.status(503).json({error:'Configure RTI_FINANCE_INTEGRATION_SECRET em Production na Vercel'});
+ try{
+ const raw=JSON.stringify({events:[]}),stamp=String(Date.now());
+ const sig=crypto.createHmac('sha256',secret).update('rti-seguranca:finance-write:v1:'+stamp+':'+raw).digest('hex');
+ const response=await fetch('https://financeiro.rtisistemas360.com.br/api/integrations/rti-seguranca',{method:'POST',redirect:'error',headers:{'content-type':'application/json','x-rti-timestamp':stamp,'x-rti-signature':sig},body:raw,signal:AbortSignal.timeout(8000)});
+ const r=await response.json().catch(()=>null);
+ if(!response.ok||r?.ok!==true||r.processed!==0||r.account!=='Cora'||r.person!=='Rodrigo')return res.status(502).json({error:'Financeiro HTTP '+response.status+': integração não confirmada. Nenhum recebimento enviado.'});
+ return res.status(200).json({ok:true,processed:0,account:'Cora',person:'Rodrigo'});
+ }catch(e){return res.status(502).json({error:'Falha na verificação financeira. Nenhum recebimento enviado.'});}
 }
