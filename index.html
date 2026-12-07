@@ -194,7 +194,7 @@ async function saveCloudState(showToast=true){
  return ok;
 }
 window.addEventListener('beforeunload',e=>{if(neonActive&&(neonDirty||neonPending)){e.preventDefault();e.returnValue='';}});
-async function neonRequest(action,body){const response=await fetch('/api/neon-session'+(action?'?action='+action:''),{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});const result=await response.json();if(!response.ok)throw Error(result.error||'Falha de conexão');return result}
+async function neonRequest(action,body){const response=await fetch('/api/neon-session'+(action?'?action='+action:''),{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});const result=await response.json().catch(()=>null);if(!response.ok||!result)throw Error(result?.error||'Servidor retornou HTTP '+response.status+' sem resposta válida. Confira a rota de login na Vercel.');return result}
 async function initCloud(){try{const result=await neonRequest();showNeonPreview(result.state,result.revision,result.readOnly)}catch(e){loginMsg('Entre com sua senha do Neon.')}}
 function showNeonPreview(state,revision,readOnly){
 if(!state||!['budgets','clients','catalog','entries'].every(k=>Array.isArray(state[k])))throw Error('Backup inválido');
