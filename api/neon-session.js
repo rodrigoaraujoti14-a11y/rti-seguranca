@@ -2,44 +2,63 @@ const crypto=require('node:crypto');
 const {Client}=require('pg');
 const hash=s=>crypto.createHash('sha256').update(s).digest();
 const eq=(a,b)=>crypto.timingSafeEqual(hash(a),hash(b));
+const tokenHash=s=>hash(s).toString('hex');
 module.exports=async(req,res)=>{
-res.setHeader('Cache-Control','no-store');
-const secret=process.env.RTI_DIAGNOSTIC_SECRET;
-const password=process.env.RTI_LOGIN_PASSWORD;
-if(process.env.VERCEL_ENV!=='preview'||!secret||secret.length<32||!password||password.length<16||!process.env.DATABASE_URL)return res.status(503).json({error:'Configuração pendente'});
-const sign=s=>crypto.createHmac('sha256',secret).update(s).digest('hex');
-const cookie=(req.headers.cookie||'').match(/(?:^|; )rti_session=([^;]+)/)?.[1]||'';
-const [exp,sig]=cookie.split('.');
-const valid=!!sig&&Number(exp)>Date.now()&&eq(sig,sign(exp));
-const action=req.query.action;
-if(req.method==='POST'){
-if(req.headers.origin!=='https://'+req.headers.host)return res.status(403).end();
-if(action==='logout'){res.setHeader('Set-Cookie','rti_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0');return res.status(200).json({ok:true});}
-if(action==='finance-check'||action==='finance-simulation'){if(!valid)return res.status(401).json({error:'Sessão expirada'});return financeCheck(res,action==='finance-simulation');}
-if(action==='save'){if(!valid)return res.status(401).json({error:'Sessão expirada'});return saveTest(req,res);}
-if(action!=='login')return res.status(405).end();
-const body=req.body||{};
-if(typeof body.password!=='string'||body.password.length>512||!eq(body.password,password))return res.status(401).json({error:'Credenciais inválidas'});
-const expires=String(Date.now()+3600000);
-res.setHeader('Set-Cookie','rti_session='+expires+'.'+sign(expires)+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=3600');
-return res.status(200).json({ok:true});
-}
-if(req.method!=='GET')return res.status(405).end();
-if(!valid)return res.status(401).json({error:'Sessão inválida'});
-return readTest(req,res);
+ res.setHeader('Cache-Control','no-store');
+ const production=process.env.VERCEL_ENV==='production';
+ const stage=process.env.VERCEL_ENV==='preview'&&process.env.VERCEL_GIT_COMMIT_REF==='neon-producao-candidata';
+ const password=process.env.RTI_LOGIN_PASSWORD;
+ if((!production&&!stage)||process.env.RTI_LIVE_ENABLED!=='true'||!password||password.length<16||!process.env.DATABASE_URL)return res.status(503).json({error:'Versão definitiva ainda não liberada'});
+ if(production&&req.headers.host!=='seguranca.rtisistemas360.com.br')return res.status(403).json({error:'Domínio não autorizado'});
+ const action=req.query.action;
+ const cookie=(req.headers.cookie||'').match(/(?:^|;\s*)rti_live_session=([^;]+)/)?.[1]||'';
+ if(req.method==='POST'&&req.headers.origin!=='https://'+req.headers.host)return res.status(403).json({error:'Origem não autorizada'});
+ const db=newDb();
+ try{
+ await db.connect();
+ if(req.method==='POST'&&action==='login'){
+ const p=req.body?.password;
+ if(typeof p!=='string'||p.length>512)return res.status(401).json({error:'Credenciais inválidas'});
+ const limit=await db.query(`INSERT INTO public.rti_live_login_limit(id,attempts,window_start) VALUES(1,1,now())
+ ON CONFLICT(id) DO UPDATE SET attempts=CASE WHEN rti_live_login_limit.window_start<now()-interval '15 minutes' THEN 1 ELSE rti_live_login_limit.attempts+1 END,
+ window_start=CASE WHEN rti_live_login_limit.window_start<now()-interval '15 minutes' THEN now() ELSE rti_live_login_limit.window_start END RETURNING attempts`);
+ if(limit.rows[0].attempts>10)return res.status(429).json({error:'Muitas tentativas. Tente novamente em 15 minutos.'});
+ if(!eq(p,password))return res.status(401).json({error:'Credenciais inválidas'});
+ await db.query('DELETE FROM public.rti_live_login_limit WHERE id=1');
+ await db.query('DELETE FROM public.rti_live_sessions WHERE expires_at<=now()');
+ const token=crypto.randomBytes(32).toString('hex');
+ await db.query("INSERT INTO public.rti_live_sessions(token_hash,expires_at) VALUES($1,now()+interval '8 hours')",[tokenHash(token)]);
+ res.setHeader('Set-Cookie','rti_live_session='+token+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=28800');
+ return res.status(200).json({ok:true});
+ }
+ if(!/^[a-f0-9]{64}$/.test(cookie))return res.status(401).json({error:'Sessão inválida'});
+ const session=await db.query('SELECT 1 FROM public.rti_live_sessions WHERE token_hash=$1 AND expires_at>now()',[tokenHash(cookie)]);
+ if(!session.rowCount)return res.status(401).json({error:'Sessão expirada'});
+ if(req.method==='POST'&&action==='logout'){
+ await db.query('DELETE FROM public.rti_live_sessions WHERE token_hash=$1',[tokenHash(cookie)]);
+ res.setHeader('Set-Cookie','rti_live_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0');
+ return res.status(200).json({ok:true});
+ }
+ if(req.method==='GET')return await readTest(req,res,production);
+ if(req.method==='POST'&&action==='save'){
+ if(!production)return res.status(403).json({error:'Validação somente leitura'});
+ return await saveTest(req,res);
+ }
+ if(req.method==='POST'&&(action==='finance-check'||action==='finance-simulation')&&stage)return await financeCheck(res,action==='finance-simulation');
+ return res.status(405).json({error:'Operação indisponível'});
+ }catch(e){return res.status(503).json({error:'Banco ou configuração definitiva indisponível'});}
+ finally{await db.end().catch(()=>{});}
 };
 const newDb=()=>new Client({connectionString:process.env.DATABASE_URL,connectionTimeoutMillis:5000,statement_timeout:5000});
 const revision=state=>crypto.createHash('sha256').update(JSON.stringify(state)).digest('hex');
 async function current(db){
- const exists=await db.query("SELECT to_regclass('public.rti_preview_state') AS t");
- if(exists.rows[0].t){const preview=await db.query('SELECT state FROM public.rti_preview_state WHERE id=1');if(preview.rows.length===1)return preview.rows[0].state;}
- const backup=await db.query('SELECT state FROM public.app_state LIMIT 2');
- if(backup.rows.length!==1)throw Error('Backup ambíguo');
- return backup.rows[0].state;
+ const rows=await db.query('SELECT state FROM public.rti_live_state WHERE id=1');
+ if(rows.rowCount!==1)throw Error('Dados definitivos não preparados');
+ return rows.rows[0].state;
 }
-async function readTest(req,res){
+async function readTest(req,res,production){
  const db=newDb();
- try{await db.connect();await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');const state=await current(db);await db.query('COMMIT');return res.status(200).json({state,revision:revision(state)});}
+ try{await db.connect();await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');const state=await current(db);await db.query('COMMIT');return res.status(200).json({state,revision:revision(state),readOnly:!production});}
  catch(e){return res.status(503).json({error:'Falha ao carregar dados de teste'});}
  finally{await db.end().catch(()=>{});}
 }
@@ -47,10 +66,10 @@ async function saveTest(req,res){
  const s=req.body?.state, rev=req.body?.revision;
  if(!s||!['budgets','clients','catalog','entries','financeCancellations'].every(k=>Array.isArray(s[k]))||Buffer.byteLength(JSON.stringify(s))>2000000||typeof rev!=='string'||!/^[a-f0-9]{64}$/.test(rev))return res.status(400).json({error:'Dados inválidos'});
  const db=newDb();
- try{await db.connect();await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(718204,1)');await db.query('CREATE TABLE IF NOT EXISTS public.rti_preview_state (id integer PRIMARY KEY CHECK(id=1), state jsonb NOT NULL)');await db.query('ALTER TABLE public.rti_preview_state ENABLE ROW LEVEL SECURITY');await db.query('REVOKE ALL ON public.rti_preview_state FROM PUBLIC');
+ try{await db.connect();await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(718204,2)');
  const prior=await current(db);
  if(revision(prior)!==rev){await db.query('ROLLBACK');return res.status(409).json({error:'Outra sessão alterou os dados. Recarregue antes de editar novamente.'});}
- const saved=await db.query('INSERT INTO public.rti_preview_state(id,state) VALUES(1,$1::jsonb) ON CONFLICT(id) DO UPDATE SET state=EXCLUDED.state RETURNING state',[JSON.stringify(s)]);
+ const saved=await db.query('UPDATE public.rti_live_state SET state=$1::jsonb WHERE id=1 RETURNING state',[JSON.stringify(s)]);
  await db.query('COMMIT');return res.status(200).json({ok:true,revision:revision(saved.rows[0].state)});
  }catch(e){await db.query('ROLLBACK').catch(()=>{});return res.status(503).json({error:'Falha ao salvar teste'});}finally{await db.end().catch(()=>{});}
 }
