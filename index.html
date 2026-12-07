@@ -187,27 +187,33 @@ async function saveCloudState(showToast=true){
  if(!neonDirty)return true;
  neonDirty=false;
  setSyncUI('Neon — salvando…');
- neonPending=(async()=>{try{const result=await neonRequest('save',{state:cloudSnapshot(),revision:neonRevision});neonRevision=result.revision;setSyncUI(neonDirty?'Neon — alterações pendentes':'Neon — teste salvo',!neonDirty);if(showToast)toast('Dados de teste salvos no Neon.');return true}catch(e){neonDirty=true;setSyncUI('Neon — '+e.message);toast('Falha ao salvar teste: '+e.message);return false}})();
+ neonPending=(async()=>{try{const result=await neonRequest('save',{state:cloudSnapshot(),revision:neonRevision});neonRevision=result.revision;setSyncUI(neonDirty?'Neon — alterações pendentes':'Neon — salvo',!neonDirty);if(showToast)toast('Dados salvos no Neon.');return true}catch(e){neonDirty=true;setSyncUI('Neon — '+e.message);toast('Falha ao salvar: '+e.message);return false}})();
  const ok=await neonPending;neonPending=null;
  if(ok&&neonDirty){clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>saveCloudState(false),100)}
  return ok;
 }
 window.addEventListener('beforeunload',e=>{if(neonActive&&(neonDirty||neonPending)){e.preventDefault();e.returnValue='';}});
 async function neonRequest(action,body){const response=await fetch('/api/neon-session'+(action?'?action='+action:''),{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});const result=await response.json();if(!response.ok)throw Error(result.error||'Falha de conexão');return result}
-async function initCloud(){try{const result=await neonRequest();showNeonPreview(result.state,result.revision)}catch(e){loginMsg('Entre com a senha de teste do Neon.')}}
-function showNeonPreview(state,revision){
+async function initCloud(){try{const result=await neonRequest();showNeonPreview(result.state,result.revision,result.readOnly)}catch(e){loginMsg('Entre com sua senha do Neon.')}}
+function showNeonPreview(state,revision,readOnly){
 if(!state||!['budgets','clients','catalog','entries'].every(k=>Array.isArray(state[k])))throw Error('Backup inválido');
 if(!/^[a-f0-9]{64}$/.test(revision||''))throw Error('Versão de teste incompatível');
+if(readOnly!==false){
+ const panel=document.createElement('div');panel.style.cssText='position:fixed;inset:0;z-index:2147483647;background:#102030;color:white;padding:24px;overflow:auto;font:16px system-ui';
+ const title=document.createElement('h2');title.textContent='RTI Segurança — conferência definitiva (somente leitura)';panel.append(title);
+ for(const [label,key] of [['Clientes','clients'],['Orçamentos','budgets'],['Produtos','catalog'],['Recebimentos','entries']]){const p=document.createElement('p');p.textContent=label+': '+state[key].length;panel.append(p)}
+ const exit=document.createElement('button');exit.textContent='Sair';exit.onclick=logoutCloud;panel.append(exit);document.body.append(panel);return;
+}
 neonRevision=revision;neonDirty=false;neonActive=true;cloudReady=false;cloudUser=null;
 budgets=structuredClone(state.budgets);clients=structuredClone(state.clients);catalog=structuredClone(state.catalog);entries=structuredClone(state.entries);financeCancellations=structuredClone(state.financeCancellations||[]);
-document.body.classList.add('authenticated');render();setSyncUI('Neon — cópia de teste',true);
-const banner=document.createElement('div');banner.style.cssText='position:fixed;bottom:0;left:0;right:0;z-index:2147483647;background:#102030;color:white;padding:10px;display:flex;justify-content:space-between;align-items:center';banner.setAttribute('role','status');banner.style.flexWrap='wrap';const info=document.createElement('span');info.textContent='Cópia de teste — sem integração financeira';const status=document.createElement('strong');status.id='neonPreviewStatus';status.textContent='Neon — dados carregados';status.style.color='#bfffb9';const check=document.createElement('button');check.className='btn ghost';check.textContent='Testar Financeiro';check.onclick=async()=>{check.disabled=true;try{const result=await neonRequest('finance-check',{});toast(result.cora&&result.rodrigo?'Conexão confirmada: Cora e Rodrigo. Nenhum lançamento realizado.':'Conexão confirmada; confira cadastro de Cora e Rodrigo.')}catch(e){toast(e.message)}finally{check.disabled=false}};const simulation=document.createElement('button');simulation.className='btn ghost';simulation.textContent='Simular recebimento';simulation.onclick=async()=>{simulation.disabled=true;try{const result=await neonRequest('finance-simulation',{});toast(result.simulationPassed&&result.cora&&result.rodrigo?'Simulação aprovada: recebimento, duplicidade e cancelamento. Saldo real intacto.':'Confira a configuração financeira.')}catch(e){toast(e.message)}finally{simulation.disabled=false}};banner.append(info,status,check,simulation);document.body.append(banner);document.body.style.paddingBottom='100px';
+document.body.classList.add('authenticated');render();setSyncUI('Neon — conectado',true);
+const banner=document.createElement('div');banner.style.cssText='position:fixed;bottom:0;left:0;right:0;z-index:2147483647;background:#102030;color:white;padding:10px;display:flex;justify-content:space-between;align-items:center';banner.setAttribute('role','status');banner.style.flexWrap='wrap';const info=document.createElement('span');info.textContent='Integração financeira ainda desativada — não registrar pagamentos reais.';const status=document.createElement('strong');status.id='neonPreviewStatus';status.textContent='Neon — dados carregados';status.style.color='#bfffb9';const check=document.createElement('button');check.className='btn ghost';check.textContent='Testar Financeiro';check.onclick=async()=>{check.disabled=true;try{const result=await neonRequest('finance-check',{});toast(result.cora&&result.rodrigo?'Conexão confirmada: Cora e Rodrigo. Nenhum lançamento realizado.':'Conexão confirmada; confira cadastro de Cora e Rodrigo.')}catch(e){toast(e.message)}finally{check.disabled=false}};const simulation=document.createElement('button');simulation.className='btn ghost';simulation.textContent='Simular recebimento';simulation.onclick=async()=>{simulation.disabled=true;try{const result=await neonRequest('finance-simulation',{});toast(result.simulationPassed&&result.cora&&result.rodrigo?'Simulação aprovada: recebimento, duplicidade e cancelamento. Saldo real intacto.':'Confira a configuração financeira.')}catch(e){toast(e.message)}finally{simulation.disabled=false}};banner.append(info,status);document.body.append(banner);document.body.style.paddingBottom='100px';
 }
 
 function loginMsg(t){document.getElementById('loginMessage').textContent=t}
-async function loginWithPassword(){const p=document.getElementById('loginPassword');try{loginMsg('Verificando Neon…');await neonRequest('login',{password:p.value});p.value='';const result=await neonRequest();showNeonPreview(result.state,result.revision)}catch(e){loginMsg(e.message)}}
-async function requestPasswordReset(){loginMsg('A senha de teste é configurada na Vercel.')}
-async function sendMagicLink(){loginMsg('Acesso de teste por senha.')}
+async function loginWithPassword(){const p=document.getElementById('loginPassword');try{loginMsg('Verificando Neon…');await neonRequest('login',{password:p.value});p.value='';const result=await neonRequest();showNeonPreview(result.state,result.revision,result.readOnly)}catch(e){loginMsg(e.message)}}
+async function requestPasswordReset(){loginMsg('A recuperação de senha é realizada pelo administrador na Vercel.')}
+async function sendMagicLink(){loginMsg('Acesso por senha.')}
 async function syncNow(){if(neonActive){await saveCloudState(true);closeSyncModal()}}
 async function logoutCloud(){clearTimeout(cloudTimer);if(neonDirty||neonPending){if(!await saveCloudState(false))return;}try{await neonRequest('logout',{});neonActive=false;location.reload()}catch(e){toast(e.message)}}
 
