@@ -70,13 +70,18 @@ async function financeCheck(res,simulate=false){
  const raw=simulate?JSON.stringify({events:[event,event,{action:'canceled',id},event]}):'';
  const sig=crypto.createHmac('sha256',secret).update(raw?'rti-seguranca:finance-check:v1:simulation:'+stamp+':'+raw:'rti-seguranca:finance-check:v1:'+stamp).digest('hex');
  const response=await fetch(url,{method:'POST',redirect:'error',headers:{'x-rti-timestamp':stamp,'x-rti-signature':sig,'content-type':'application/json'},body:raw||undefined,signal:AbortSignal.timeout(8000)});
- const result=await response.json();
- if(!response.ok||result.ok!==true||result.readOnly!==true)return res.status(502).json({error:'Verificação financeira não autorizada ou indisponível'});
+ const result=await response.json().catch(()=>null);
+ const target=url.hostname;
+ if(!response.ok||result?.ok!==true||result?.readOnly!==true){
+ const known=new Set(['Configuração financeira pendente','Credencial inválida','Administrador não identificado de forma única','Falha na verificação financeira','Teste inválido','Eventos de teste inválidos']);
+ const reason=known.has(result?.error)?result.error:response.status===401||response.status===403?'Acesso negado':response.status===404?'Rota de teste não encontrada':response.status===503?'Servidor ou configuração indisponível':'Resposta inesperada';
+ return res.status(502).json({error:'Financeiro HTTP '+response.status+': '+reason+' | '+target});
+ }
  if(simulate){
  const s=result.simulation;
  if(!s||s.inserted!==1||s.duplicates!==1||s.removed!==1||s.blocked!==1||s.balance!==0)return res.status(502).json({error:'Simulação não confirmada; confira a versão de teste do Financeiro'});
  return res.status(200).json({ok:true,readOnly:true,simulationPassed:true,cora:result.cora===true,rodrigo:result.rodrigo===true});
  }
  return res.status(200).json({ok:true,readOnly:true,cora:result.cora===true,rodrigo:result.rodrigo===true});
- }catch(e){return res.status(502).json({error:'Não foi possível verificar o Financeiro'});}
+ }catch(e){return res.status(502).json({error:'Financeiro: '+(e?.name==='TimeoutError'?'tempo de resposta excedido':'falha de conexão ou endereço inválido')});}
 }
