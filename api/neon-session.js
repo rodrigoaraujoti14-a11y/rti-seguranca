@@ -9,7 +9,7 @@ module.exports=async(req,res)=>{
  const stage=process.env.VERCEL_ENV==='preview'&&process.env.VERCEL_GIT_COMMIT_REF==='neon-producao-candidata';
  const password=process.env.RTI_LOGIN_PASSWORD;
  if((!production&&!stage)||process.env.RTI_LIVE_ENABLED!=='true'||!password||password.length<16||!process.env.DATABASE_URL)return res.status(503).json({error:'Versão definitiva ainda não liberada'});
- if(production&&req.headers.host!=='seguranca.rtisistemas360.com.br')return res.status(403).json({error:'Domínio não autorizado'});
+ if(production&&!['seguranca.rtisistemas360.com.br','rti-seguranca.vercel.app'].includes(req.headers.host))return res.status(403).json({error:'Domínio não autorizado'});
  const action=req.query.action;
  const cookie=(req.headers.cookie||'').match(/(?:^|;\s*)rti_live_session=([^;]+)/)?.[1]||'';
  if(req.method==='POST'&&req.headers.origin!=='https://'+req.headers.host)return res.status(403).json({error:'Origem não autorizada'});
