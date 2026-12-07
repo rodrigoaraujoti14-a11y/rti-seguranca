@@ -15,7 +15,7 @@ const action=req.query.action;
 if(req.method==='POST'){
 if(req.headers.origin!=='https://'+req.headers.host)return res.status(403).end();
 if(action==='logout'){res.setHeader('Set-Cookie','rti_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0');return res.status(200).json({ok:true});}
-if(action==='finance-check'){if(!valid)return res.status(401).json({error:'Sessão expirada'});return financeCheck(res);}
+if(action==='finance-check'||action==='finance-simulation'){if(!valid)return res.status(401).json({error:'Sessão expirada'});return financeCheck(res,action==='finance-simulation');}
 if(action==='save'){if(!valid)return res.status(401).json({error:'Sessão expirada'});return saveTest(req,res);}
 if(action!=='login')return res.status(405).end();
 const body=req.body||{};
@@ -55,7 +55,7 @@ async function saveTest(req,res){
  }catch(e){await db.query('ROLLBACK').catch(()=>{});return res.status(503).json({error:'Falha ao salvar teste'});}finally{await db.end().catch(()=>{});}
 }
 
-async function financeCheck(res){
+async function financeCheck(res,simulate=false){
  const secret=process.env.RTI_FINANCE_INTEGRATION_SECRET;
  const configured=process.env.RTI_FINANCE_PREVIEW_URL;
  if(!secret)return res.status(503).json({error:'Vercel: falta RTI_FINANCE_INTEGRATION_SECRET no ambiente Preview'});
@@ -65,10 +65,18 @@ async function financeCheck(res){
  const url=new URL(configured);
  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.pathname!=='/api/integrations/rti-seguranca/neon-check')throw Error('URL inválida');
  const stamp=String(Date.now());
- const sig=crypto.createHmac('sha256',secret).update('rti-seguranca:finance-check:v1:'+stamp).digest('hex');
- const response=await fetch(url,{method:'POST',redirect:'error',headers:{'x-rti-timestamp':stamp,'x-rti-signature':sig},signal:AbortSignal.timeout(8000)});
+ const id='simulation-'+crypto.randomUUID();
+ const event={action:'received',id,client:'TESTE FICTÍCIO',value:10,date:new Date().toISOString().slice(0,10),method:'Teste'};
+ const raw=simulate?JSON.stringify({events:[event,event,{action:'canceled',id},event]}):'';
+ const sig=crypto.createHmac('sha256',secret).update(raw?'rti-seguranca:finance-check:v1:simulation:'+stamp+':'+raw:'rti-seguranca:finance-check:v1:'+stamp).digest('hex');
+ const response=await fetch(url,{method:'POST',redirect:'error',headers:{'x-rti-timestamp':stamp,'x-rti-signature':sig,'content-type':'application/json'},body:raw||undefined,signal:AbortSignal.timeout(8000)});
  const result=await response.json();
  if(!response.ok||result.ok!==true||result.readOnly!==true)return res.status(502).json({error:'Verificação financeira não autorizada ou indisponível'});
+ if(simulate){
+ const s=result.simulation;
+ if(!s||s.inserted!==1||s.duplicates!==1||s.removed!==1||s.blocked!==1||s.balance!==0)return res.status(502).json({error:'Simulação não confirmada; confira a versão de teste do Financeiro'});
+ return res.status(200).json({ok:true,readOnly:true,simulationPassed:true,cora:result.cora===true,rodrigo:result.rodrigo===true});
+ }
  return res.status(200).json({ok:true,readOnly:true,cora:result.cora===true,rodrigo:result.rodrigo===true});
  }catch(e){return res.status(502).json({error:'Não foi possível verificar o Financeiro'});}
 }
