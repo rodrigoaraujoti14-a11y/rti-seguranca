@@ -58,7 +58,9 @@ async function saveTest(req,res){
 async function financeCheck(res){
  const secret=process.env.RTI_FINANCE_INTEGRATION_SECRET;
  const configured=process.env.RTI_FINANCE_PREVIEW_URL;
- if(!secret||secret.length<32||!configured)return res.status(503).json({error:'Integração de teste ainda não configurada'});
+ if(!secret)return res.status(503).json({error:'Vercel: falta RTI_FINANCE_INTEGRATION_SECRET no ambiente Preview'});
+ if(secret.length<32)return res.status(503).json({error:'Vercel: chave de integração precisa de pelo menos 32 caracteres'});
+ if(!configured)return res.status(503).json({error:'Vercel: falta RTI_FINANCE_PREVIEW_URL no ambiente Preview'});
  try{
  const url=new URL(configured);
  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.pathname!=='/api/integrations/rti-seguranca/neon-check')throw Error('URL inválida');
