@@ -1,12 +1,14 @@
 const crypto=require('node:crypto');
 const {Client}=require('pg');
+const {receiptEvents}=require('../lib/receipt-events');
+const financeEnabled=()=>process.env.VERCEL_ENV==='production'&&process.env.RTI_FINANCE_WRITE_ENABLED==='true'&&(process.env.RTI_FINANCE_INTEGRATION_SECRET||'').length>=32;
 const hash=s=>crypto.createHash('sha256').update(s).digest();
 const eq=(a,b)=>crypto.timingSafeEqual(hash(a),hash(b));
 const tokenHash=s=>hash(s).toString('hex');
 module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  const production=process.env.VERCEL_ENV==='production';
- const stage=process.env.VERCEL_ENV==='preview'&&process.env.VERCEL_GIT_COMMIT_REF==='neon-producao-candidata';
+ const stage=process.env.VERCEL_ENV==='preview'&&['neon-producao-candidata','neon-financeiro-fila'].includes(process.env.VERCEL_GIT_COMMIT_REF);
  const password=process.env.RTI_LOGIN_PASSWORD;
  if((!production&&!stage)||process.env.RTI_LIVE_ENABLED!=='true'||!password||password.length<16||!process.env.DATABASE_URL)return res.status(503).json({error:'Versão definitiva ainda não liberada'});
  if(production&&!['seguranca.rtisistemas360.com.br','rti-seguranca.vercel.app'].includes(req.headers.host))return res.status(403).json({error:'Domínio não autorizado'});
@@ -40,6 +42,8 @@ module.exports=async(req,res)=>{
  return res.status(200).json({ok:true});
  }
  if(req.method==='GET')return await readTest(req,res,production);
+ if(req.method==='POST'&&action==='finance-write-check'&&production)return await financeWriteCheck(res);
+ if(req.method==='POST'&&action==='finance-flush'&&production&&financeEnabled())return await flushOutbox(res);
  if(req.method==='POST'&&action==='save'){
  if(!production)return res.status(403).json({error:'Validação somente leitura'});
  return await saveTest(req,res);
@@ -58,7 +62,7 @@ async function current(db){
 }
 async function readTest(req,res,production){
  const db=newDb();
- try{await db.connect();await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');const state=await current(db);await db.query('COMMIT');return res.status(200).json({state,revision:revision(state),readOnly:!production});}
+ try{await db.connect();await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');const state=await current(db);await db.query('COMMIT');return res.status(200).json({state,revision:revision(state),readOnly:!production,financeEnabled:financeEnabled()});}
  catch(e){return res.status(503).json({error:'Falha ao carregar dados de teste'});}
  finally{await db.end().catch(()=>{});}
 }
@@ -69,8 +73,16 @@ async function saveTest(req,res){
  try{await db.connect();await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(718204,2)');
  const prior=await current(db);
  const equalJson=(x,y)=>JSON.stringify(x,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)===JSON.stringify(y,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
- if(!equalJson(s.entries,prior.entries)||!equalJson(s.financeCancellations,prior.financeCancellations)||!equalJson(s.budgets.filter(b=>b.status==='aprovado'),prior.budgets.filter(b=>b.status==='aprovado'))){await db.query('ROLLBACK');return res.status(409).json({error:'Recebimentos e orçamentos aprovados bloqueados até liberar a integração financeira'});}
  if(revision(prior)!==rev){await db.query('ROLLBACK');return res.status(409).json({error:'Outra sessão alterou os dados. Recarregue antes de editar novamente.'});}
+ if(!financeEnabled()){
+ if(!equalJson(s.entries,prior.entries)||!equalJson(s.financeCancellations,prior.financeCancellations)||!equalJson(s.budgets.filter(b=>b.status==='aprovado'),prior.budgets.filter(b=>b.status==='aprovado'))){await db.query('ROLLBACK');return res.status(409).json({error:'Recebimentos e orçamentos aprovados bloqueados até liberar a integração financeira'});}
+ }else{
+ const rows=await db.query("SELECT receipt_id,CASE WHEN bool_or(action='canceled') THEN 'canceled' ELSE 'received' END AS action FROM public.rti_finance_outbox GROUP BY receipt_id");
+ const known=new Map(rows.rows.map(x=>[x.receipt_id,x.action]));
+ let events;
+ try{events=receiptEvents(prior,s,known);}catch(e){await db.query('ROLLBACK');return res.status(409).json({error:e.message});}
+ for(const event of events)await db.query("INSERT INTO public.rti_finance_outbox(receipt_id,action,payload) VALUES($1,$2,$3::jsonb)",[event.id,event.action,JSON.stringify(event)]);
+ }
  const saved=await db.query('UPDATE public.rti_live_state SET state=$1::jsonb WHERE id=1 RETURNING state',[JSON.stringify(s)]);
  await db.query('COMMIT');return res.status(200).json({ok:true,revision:revision(saved.rows[0].state)});
  }catch(e){await db.query('ROLLBACK').catch(()=>{});return res.status(503).json({error:'Falha ao salvar teste'});}finally{await db.end().catch(()=>{});}
@@ -105,4 +117,40 @@ async function financeCheck(res,simulate=false){
  }
  return res.status(200).json({ok:true,readOnly:true,cora:result.cora===true,rodrigo:result.rodrigo===true});
  }catch(e){return res.status(502).json({error:'Financeiro: '+(e?.name==='TimeoutError'?'tempo de resposta excedido':'falha de conexão ou endereço inválido')});}
+}
+
+async function flushOutbox(res){
+ const db=newDb();
+ try{
+ await db.connect();await db.query('BEGIN');
+ const lock=await db.query('SELECT pg_try_advisory_xact_lock(718204,3) AS locked');
+ if(!lock.rows[0].locked){await db.query('ROLLBACK');return res.status(200).json({ok:true,busy:true});}
+ const pending=await db.query("SELECT seq,payload FROM public.rti_finance_outbox WHERE sent_at IS NULL ORDER BY seq LIMIT 20");
+ if(pending.rowCount){
+ const raw=JSON.stringify({events:pending.rows.map(x=>x.payload)});
+ const stamp=String(Date.now());
+ const sig=crypto.createHmac('sha256',process.env.RTI_FINANCE_INTEGRATION_SECRET).update('rti-seguranca:finance-write:v1:'+stamp+':'+raw).digest('hex');
+ const response=await fetch('https://financeiro.rtisistemas360.com.br/api/integrations/rti-seguranca',{method:'POST',redirect:'error',headers:{'content-type':'application/json','x-rti-timestamp':stamp,'x-rti-signature':sig},body:raw,signal:AbortSignal.timeout(8000)});
+ const result=await response.json().catch(()=>null);
+ if(!response.ok||result?.ok!==true||result.processed!==pending.rowCount||result.account!=='Cora')throw Error('Financeiro não confirmou');
+ await db.query('UPDATE public.rti_finance_outbox SET sent_at=now() WHERE seq=ANY($1::bigint[])',[pending.rows.map(x=>x.seq)]);
+ }
+ const remaining=await db.query('SELECT count(*)::int AS total FROM public.rti_finance_outbox WHERE sent_at IS NULL');
+ await db.query('COMMIT');
+ return res.status(200).json({ok:true,pending:remaining.rows[0].total,sent:pending.rowCount});
+ }catch(e){await db.query('ROLLBACK').catch(()=>{});return res.status(503).json({error:'Financeiro não confirmou. Lançamentos mantidos na fila para nova tentativa.'});}
+ finally{await db.end().catch(()=>{});}
+}
+
+async function financeWriteCheck(res){
+ const secret=process.env.RTI_FINANCE_INTEGRATION_SECRET;
+ if(!secret||secret.length<32)return res.status(503).json({error:'Configure RTI_FINANCE_INTEGRATION_SECRET em Production na Vercel'});
+ try{
+ const raw=JSON.stringify({events:[]}),stamp=String(Date.now());
+ const sig=crypto.createHmac('sha256',secret).update('rti-seguranca:finance-write:v1:'+stamp+':'+raw).digest('hex');
+ const response=await fetch('https://financeiro.rtisistemas360.com.br/api/integrations/rti-seguranca',{method:'POST',redirect:'error',headers:{'content-type':'application/json','x-rti-timestamp':stamp,'x-rti-signature':sig},body:raw,signal:AbortSignal.timeout(8000)});
+ const r=await response.json().catch(()=>null);
+ if(!response.ok||r?.ok!==true||r.processed!==0||r.account!=='Cora'||r.person!=='Rodrigo')return res.status(502).json({error:'Financeiro HTTP '+response.status+': integração não confirmada. Nenhum recebimento enviado.'});
+ return res.status(200).json({ok:true,processed:0,account:'Cora',person:'Rodrigo'});
+ }catch(e){return res.status(502).json({error:'Falha na verificação financeira. Nenhum recebimento enviado.'});}
 }
