@@ -231,6 +231,7 @@ function showModule(name,scroll=true){
   document.querySelectorAll('.module-section').forEach(el=>el.classList.toggle('active',el.id===target));
   document.querySelectorAll('.nav button[data-module]').forEach(btn=>btn.classList.toggle('active',btn.dataset.module===name));
   if(name==='history') renderSavedBudgets();
+  if(name==='budget'&&!document.getElementById('budgetDate').value)document.getElementById('budgetDate').value=localDateStr();
   if(scroll)window.scrollTo({top:0,behavior:'smooth'});
 }
 
